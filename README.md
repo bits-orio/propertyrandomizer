@@ -54,6 +54,14 @@ Configuration is available through changing the mod settings in-game. A seed con
 
 The advanced override language can enable or disable individual randomizations and reset or replace specific prototype properties after randomization. **See OVERRIDES.md for override documentation.**
 
+## For mod authors: load order and cloned prototypes
+
+Randomization is seeded per prototype **name**, which is what keeps a seed stable as mods are added and removed. It does assume distinct names mean distinct things.
+
+Some mods break that assumption deliberately. Multi-force scenarios such as Multi-Team Support give every team its own copy of the world by deep-copying each planet and space-connection prototype once per team (`mts-nauvis-1`, `mts-nauvis-2`, …). Those are many prototypes describing one place, so if they exist when the randomizer runs, each one is rolled separately — every team ends up with different gravity, solar power and day length, and the dependency graph grows by one room per copy.
+
+**If your mod clones prototypes the randomizer touches, declare `? propertyrandomizer` in your `info.json`.** An optional dependency makes the randomizer load first, so it sees only the originals; your clones then inherit the randomized values and stay identical to one another. Without the dependency the default alphabetical order decides, which is usually the wrong way round.
+
 ## Repository map
 
 For a more complete map and more details, see the corresponding [page on the wiki](https://github.com/exfret/propertyrandomizer/wiki/Directory-structure).
