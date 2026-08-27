@@ -254,8 +254,14 @@ end)
 
 script.on_event(defines.events.on_post_entity_died, function(event)
     if string.find(event.prototype.name, "exfret%-unit") ~= nil then
-        for _, corpse in pairs(event.corpses) do
-            corpse.force = "player"
+        -- Leave the corpses with the force the unit died on. On a map that puts
+        -- players on forces other than "player" -- Multi-Team Support, Team
+        -- Starts, Biter Battles -- the hardcoded name handed them to a force
+        -- nobody is on, and there is no single "the player force" to use instead.
+        if event.force then
+            for _, corpse in pairs(event.corpses) do
+                corpse.force = event.force
+            end
         end
     end
 end)
