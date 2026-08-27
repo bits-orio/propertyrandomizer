@@ -72,13 +72,9 @@ script.on_init(function(event)
 
     -- Every force that exists now. Forces created later are handled by
     -- on_force_created below.
-    force_state.reapply_all()
+    force_state.setup_all()
 
     load_dep_graph()
-
-    storage.num_derandomizations = 2
-    storage.techs_until_derandomization = 10
-    storage.already_derandomized = {}
 
     for data, _ in pairs(prototypes.item["propertyrandomizer-slot-to-trav"].get_entity_type_filters(defines.selection_mode.select)) do
         local _, slot_to_trav = serpent.load(data)
@@ -148,6 +144,7 @@ script.on_configuration_changed(function(event)
         storage.printed_change_surface_message = {}
     end
 
+    force_state.migrate()
     load_dep_graph()
 
     -- Pick up forces another mod added since the last load.
@@ -160,18 +157,25 @@ end)
 -- reset, so none of these fire and they cost nothing.
 
 script.on_event(defines.events.on_force_created, function(event)
-    force_state.reapply(event.force)
+    force_state.setup(event.force)
 end)
 
--- LuaForce.reset() restores prototype defaults, so our force properties are gone.
+-- LuaForce.reset() restores prototype defaults and wipes research, so the force
+-- loses both our properties and the derandomizations that research earned.
 script.on_event(defines.events.on_force_reset, function(event)
-    force_state.reapply(event.force)
+    force_state.setup(event.force)
 end)
 
 -- reset_technology_effects() re-derives what the tech tree grants, which can
 -- also clear properties we set.
 script.on_event(defines.events.on_technology_effects_reset, function(event)
     force_state.reapply(event.force)
+end)
+
+-- The source force is destroyed by a merge; drop its state rather than leaving
+-- it in the save forever.
+script.on_event(defines.events.on_forces_merged, function(event)
+    force_state.forget(event.source_name)
 end)
 
 script.on_event(defines.events.on_player_created, function(event)
@@ -185,11 +189,7 @@ end)
 script.on_event(defines.events.on_research_finished, function(event)
     local research = event.research
 
-    storage.techs_until_derandomization = -1 + storage.techs_until_derandomization
-    if storage.techs_until_derandomization == 0 then
-        storage.techs_until_derandomization = 10
-        storage.num_derandomizations = 1 + storage.num_derandomizations
-    end
+    force_state.on_research_finished(research.force)
 
     local tech_graph = storage.tech_graph
     local node_key = gutils.key("technology", research.name)

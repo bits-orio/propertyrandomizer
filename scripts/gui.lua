@@ -26,6 +26,9 @@ local gutils = require("lib/graph/graph-utils")
 local common = require("scripts/common")
 local customizer = require("scripts/customizer")
 local derandomizer = require("scripts/derandomizer")
+-- How many derandomizations you have, and which you have spent, are properties
+-- of the viewing player's force rather than of the map.
+local force_state = require("scripts/force-state")
 
 local set_width_height = common.set_width_height
 
@@ -62,18 +65,19 @@ local function can_be_derandomized(element)
     end
 end
 
-local function add_derandomizer_amount_caption(element)
+local function add_derandomizer_amount_caption(element, force)
+    local left = force_state.derandomizations_left(force)
     local color = "white"
-    if storage.num_derandomizations == 0 then
+    if left == 0 then
         color = "red"
     end
-    local explorer_derandomizer_amount_caption = element.add({type = "label", name = "randomizer-explorer-derandomizer-amount", caption = "[color=" .. color .. "]You currently have this many derandomizations left: " .. tostring(storage.num_derandomizations) .. "[/color]"})
-    local explorer_derandomizer_left_caption = element.add({type = "label", name = "randomizer-explorer-derandomizer-left", caption = "Number techs until next derandomization: " .. tostring(storage.techs_until_derandomization)})
+    local explorer_derandomizer_amount_caption = element.add({type = "label", name = "randomizer-explorer-derandomizer-amount", caption = "[color=" .. color .. "]You currently have this many derandomizations left: " .. tostring(left) .. "[/color]"})
+    local explorer_derandomizer_left_caption = element.add({type = "label", name = "randomizer-explorer-derandomizer-left", caption = "Number techs until next derandomization: " .. tostring(force_state.techs_until_derandomization(force))})
 end
 
-local function reset_derandomizer(element)
+local function reset_derandomizer(element, force)
     local explorer_derandomizer_prot_caption = element.add({type = "label", name = "randomizer-explorer-derandomizer-prot", caption = "Select a prototype for derandomization."})
-    add_derandomizer_amount_caption(element)
+    add_derandomizer_amount_caption(element, force)
 end
 
 local function update_explorer_choice(player_index, explorer_type_choice)
@@ -171,7 +175,7 @@ local function toggle_randomizer_panel(event)
     local explorer_type_choice = explorer_flow_choice.add({type = "list-box", name = "randomizer-explorer-type-choice", selected_index = 1, items = {"Entity", "Fluid", "Item", "Recipe", "Technology", "Tile", "Asteroid Chunk"}})
     update_explorer_choice(event.player_index, explorer_type_choice)
     local explorer_derandomizer = explorer_flow_left.add({type = "flow", name = "randomizer-explorer-derandomizer", direction = "vertical"})
-    reset_derandomizer(explorer_derandomizer)
+    reset_derandomizer(explorer_derandomizer, player.force)
     local explorer_dropdowns_scroll = explorer_flow_main.add({type = "scroll-pane", name = "randomizer-explorer-dropdowns-scroll", vertical_scroll_policy = "dont-show-but-allow-scrolling", horizontal_scroll_policy = "dont-show-but-allow-scrolling"})
     explorer_dropdowns_scroll.style.horizontally_stretchable = true
     explorer_dropdowns_scroll.style.vertically_stretchable = true
@@ -195,7 +199,7 @@ script.on_event(defines.events.on_gui_selection_state_changed, function(event)
             
             local explorer_derandomizer = event.element.parent.parent["randomizer-explorer-derandomizer"]
             explorer_derandomizer.clear()
-            reset_derandomizer(explorer_derandomizer)
+            reset_derandomizer(explorer_derandomizer, game.players[event.player_index].force)
         end
     end
 end)
@@ -433,15 +437,15 @@ script.on_event(defines.events.on_gui_click, function(event)
         end
     end
     if event.element.name == "randomizer-explorer-derandomizer-button" then
-        if storage.num_derandomizations > 0 then
-            storage.num_derandomizations = -1 + storage.num_derandomizations
-            local prot_choice = event.element.parent.parent["randomizer-explorer-flow-choice"]["randomizer-explorer-prot-choice"]
-            game.forces.player.recipes["derandomized-" .. prot_choice.elem_type .. "--" .. prot_choice.elem_value].enabled = true
-            storage.already_derandomized[prot_choice.elem_type .. "--" .. prot_choice.elem_value] = true
-
+        -- Unlock on the clicking player's force. game.forces.player is the same
+        -- object on a single-force map, but on any other one it is a force the
+        -- clicker is not on, so the charge was spent and no recipe appeared.
+        local force = game.players[event.player_index].force
+        local prot_choice = event.element.parent.parent["randomizer-explorer-flow-choice"]["randomizer-explorer-prot-choice"]
+        if force_state.derandomize(force, prot_choice.elem_type .. "--" .. prot_choice.elem_value) then
             local parent = event.element.parent
             parent.clear()
-            reset_derandomizer(parent)
+            reset_derandomizer(parent, force)
         end
         return
     end
@@ -607,16 +611,19 @@ script.on_event(defines.events.on_gui_elem_changed, function(event)
         if prot_choice.elem_value ~= nil then
             local node_type_to_use = prot_choice.elem_type
 
+            local force = game.players[event.player_index].force
+            local derandomize_key = prot_choice.elem_type .. "--" .. prot_choice.elem_value
+
             explorer_derandomizer.clear()
-            if storage.already_derandomized[prot_choice.elem_type .. "--" .. prot_choice.elem_value] then
+            if force_state.is_derandomized(force, derandomize_key) then
                 local explorer_derandomizer_prot_caption = explorer_derandomizer.add({type = "label", name = "randomizer-explorer-derandomizer-prot", caption = "[color=red]You already acquired the derandomized version of this.[/color]"})
             elseif can_be_derandomized(prot_choice) then
                 local explorer_derandomizer_prot_caption = explorer_derandomizer.add({type = "label", name = "randomizer-explorer-derandomizer-prot", caption = "[color=green]This prototype can be derandomized![/color]"})
             else
                 local explorer_derandomizer_prot_caption = explorer_derandomizer.add({type = "label", name = "randomizer-explorer-derandomizer-prot", caption = "[color=red]This prototype is not derandomizable.[/color]"})
             end
-            add_derandomizer_amount_caption(explorer_derandomizer)
-            if not storage.already_derandomized[prot_choice.elem_type .. "--" .. prot_choice.elem_value] and can_be_derandomized(prot_choice) and storage.num_derandomizations > 0 then
+            add_derandomizer_amount_caption(explorer_derandomizer, force)
+            if not force_state.is_derandomized(force, derandomize_key) and can_be_derandomized(prot_choice) and force_state.derandomizations_left(force) > 0 then
                 local explorer_derandomizer_button = explorer_derandomizer.add({type = "button", name = "randomizer-explorer-derandomizer-button", caption = "Derandomize!"})
             end
 
