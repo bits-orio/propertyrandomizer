@@ -222,13 +222,17 @@ end)
 
 script.on_event(defines.events.on_script_trigger_effect, function(event)
     if event.effect_id == "randomizer-follower-robot-created" then
+        local robot = event.source_entity
         local nearest_player
         local nearest_player_dist
         for _, player in pairs(game.players) do
-            if player.character ~= nil then
+            -- Only players standing on the same surface are candidates.
+            -- Comparing raw coordinates across surfaces picks whoever happens to
+            -- be near the same x/y on another planet.
+            if player.character ~= nil and player.character.surface == robot.surface then
                 local player_pos = player.character.position
-                local offset_x = player_pos.x - event.source_entity.position.x
-                local offset_y = player_pos.y - event.source_entity.position.y
+                local offset_x = player_pos.x - robot.position.x
+                local offset_y = player_pos.y - robot.position.y
                 local player_dist = offset_x * offset_x + offset_y * offset_y
                 if nearest_player_dist == nil or player_dist < nearest_player_dist then
                     nearest_player = player
@@ -236,9 +240,15 @@ script.on_event(defines.events.on_script_trigger_effect, function(event)
                 end
             end
         end
-        storage.combat_robot_entity_to_assign = storage.entity_to_assign or {}
-        table.insert(storage.combat_robot_entity_to_assign, {event.source_entity, nearest_player.character})
-        --event.source_entity.combat_robot_owner = nearest_player.character
+        -- No candidate on this surface: nothing to own the robot. Indexing
+        -- nearest_player.character here used to error instead.
+        if nearest_player ~= nil then
+            -- Was reading storage.entity_to_assign, which is never written, so
+            -- the queue was replaced on every robot rather than appended to and
+            -- only the last robot of a tick got an owner.
+            storage.combat_robot_entity_to_assign = storage.combat_robot_entity_to_assign or {}
+            table.insert(storage.combat_robot_entity_to_assign, {robot, nearest_player.character})
+        end
     end
 end)
 
@@ -272,7 +282,10 @@ end)
 script.on_nth_tick(1, function(event)
     if storage.combat_robot_entity_to_assign ~= nil then
         for _, spec in pairs(storage.combat_robot_entity_to_assign) do
-            spec[1].combat_robot_owner = spec[2]
+            -- A robot or its owner can die in the tick between queue and assign.
+            if spec[1].valid and spec[2].valid then
+                spec[1].combat_robot_owner = spec[2]
+            end
         end
         storage.combat_robot_entity_to_assign = nil
     end
