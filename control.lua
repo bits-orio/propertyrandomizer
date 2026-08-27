@@ -6,6 +6,8 @@ local util = require("util")
 local gui = require("scripts/gui")
 local constants = require("helper-tables/constants")
 local top = require("lib/graph/consistent-sort")
+-- Force properties we own, and the events that make us re-apply them.
+local force_state = require("scripts/force-state")
 -- Used for getting key
 local gutils = require("lib/graph/graph-utils")
 
@@ -68,8 +70,9 @@ script.on_init(function(event)
     storage.printed_change_surface_message = {}
     storage.player_ind_to_last_return_attempt_ticks = {}
 
-    -- Give ability to mine fluid immediately to make things easier
-    game.forces.player.mining_with_fluid = true
+    -- Every force that exists now. Forces created later are handled by
+    -- on_force_created below.
+    force_state.reapply_all()
 
     load_dep_graph()
 
@@ -146,6 +149,29 @@ script.on_configuration_changed(function(event)
     end
 
     load_dep_graph()
+
+    -- Pick up forces another mod added since the last load.
+    force_state.reapply_all()
+end)
+
+-- ─── Force lifecycle ──────────────────────────────────────────────────
+--
+-- On a single-force map every force exists before the first tick and is never
+-- reset, so none of these fire and they cost nothing.
+
+script.on_event(defines.events.on_force_created, function(event)
+    force_state.reapply(event.force)
+end)
+
+-- LuaForce.reset() restores prototype defaults, so our force properties are gone.
+script.on_event(defines.events.on_force_reset, function(event)
+    force_state.reapply(event.force)
+end)
+
+-- reset_technology_effects() re-derives what the tech tree grants, which can
+-- also clear properties we set.
+script.on_event(defines.events.on_technology_effects_reset, function(event)
+    force_state.reapply(event.force)
 end)
 
 script.on_event(defines.events.on_player_created, function(event)
