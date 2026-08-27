@@ -26,8 +26,8 @@ local gutils = require("lib/graph/graph-utils")
 local common = require("scripts/common")
 local customizer = require("scripts/customizer")
 local derandomizer = require("scripts/derandomizer")
--- How many derandomizations you have, and which you have spent, are properties
--- of the viewing player's force rather than of the map.
+-- What you can reach, how many derandomizations you have, and which you have
+-- spent are all properties of the viewing player's force rather than of the map.
 local force_state = require("scripts/force-state")
 
 local set_width_height = common.set_width_height
@@ -103,6 +103,11 @@ end
 local function toggle_randomizer_panel(event)
     local player = game.players[event.player_index]
     local gui = player.gui.screen
+
+    -- Pick up any science pack this force has produced since its graph was
+    -- built. This replaces the sweep that used to do it ten times a second;
+    -- the answer is only read here.
+    force_state.refresh_science_packs(player.force)
 
     if gui["randomizer-main-panel"] ~= nil then
         --gui["randomizer-main-panel"].destroy()
@@ -369,10 +374,13 @@ local function expand_prereq_dropdown(gui_elt_flow_down, player_index, new_node,
 
     -- TODO: Working on this part
     local description = right_flow.add({type = "flow", direction = "horizontal"})
+    -- Green and yellow are what THIS force has researched and produced; red is
+    -- the map-wide graph, which is the same for everyone.
+    local force = game.players[player_index].force
     local style_to_use = "randomizer_slot_button_pink"
-    if next(storage.tech_sort_info.node_to_context_inds[gutils.key(new_node)]) ~= nil then
+    if next(force_state.tech_sort_info(force).node_to_context_inds[gutils.key(new_node)]) ~= nil then
         style_to_use = "randomizer_slot_button_green"
-    elseif next(storage.science_pack_sort_info.node_to_context_inds[gutils.key(new_node)]) ~= nil then
+    elseif next(force_state.science_pack_sort_info(force).node_to_context_inds[gutils.key(new_node)]) ~= nil then
         style_to_use = "randomizer_slot_button_yellow"
     elseif next(storage.sort_info.node_to_context_inds[gutils.key(new_node)]) ~= nil then
         style_to_use = "randomizer_slot_button_red"

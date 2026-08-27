@@ -1,12 +1,11 @@
 -- TODO: Split off explorer panel into seperate file.
 
 local mod_gui = require("__core__.lualib.mod-gui")
-local util = require("util")
 
 local gui = require("scripts/gui")
 local constants = require("helper-tables/constants")
 local top = require("lib/graph/consistent-sort")
--- Force properties we own, and the events that make us re-apply them.
+-- Force properties and per-force state (derandomizations, reachability graphs).
 local force_state = require("scripts/force-state")
 -- Used for getting key
 local gutils = require("lib/graph/graph-utils")
@@ -19,6 +18,10 @@ local function ensure_randomizer_button(player)
     end
 end
 
+-- The base graph is derived from prototypes, so it is the same for every force
+-- and stays global. The overlays that depend on a force's research or production
+-- live in scripts/force-state.lua and are built on demand; dropping them here
+-- makes them rebuild against the new base graph.
 local function load_dep_graph()
     for data, _ in pairs(prototypes.item["propertyrandomizer-graph"].get_entity_type_filters(defines.selection_mode.select)) do
         local _, graph = serpent.load(data)
@@ -27,43 +30,7 @@ local function load_dep_graph()
     end
     storage.sort_info = top.sort(storage.graph)
 
-    storage.tech_graph = util.table.deepcopy(storage.graph)
-    local tech_graph = storage.tech_graph
-    for _, node in pairs(tech_graph.nodes) do
-        if node.type == "technology" and not game.forces.player.technologies[node.name].researched then
-            gutils.add_edge(tech_graph, gutils.key("false", ""), node)
-        end
-    end
-    storage.tech_sort_info = top.sort(tech_graph)
-
-    storage.science_pack_graph = util.table.deepcopy(storage.graph)
-    storage.science_pack_name = {}
-    storage.science_pack_crafted = {}
-    local science_graph = storage.science_pack_graph
-    for _, node in pairs(science_graph.nodes) do
-        if node.type == "item" then
-            local is_science_pack = false
-            -- Determine if it's a science pack via whether it has a science-pack-set-science dep
-            for _, depnode in pairs(gutils.depnodes(science_graph, node)) do
-                if depnode.type == "science-pack-set-science" then
-                    is_science_pack = true
-                end
-            end
-            -- Check if the science pack was crafted in case we're being called by configuration change and not on init
-            if is_science_pack and not storage.science_pack_crafted[node.name] then
-                storage.science_pack_name[node.name] = true
-                -- Cut off pre
-                local edges_to_remove = {}
-                for pre, _ in pairs(node.pre) do
-                    table.insert(edges_to_remove, pre)
-                end
-                for _, pre in pairs(edges_to_remove) do
-                    gutils.remove_edge(science_graph, pre)
-                end
-            end
-        end
-    end
-    storage.science_pack_sort_info = top.sort(science_graph)
+    force_state.invalidate_graphs()
 end
 
 script.on_init(function(event)
@@ -190,16 +157,7 @@ script.on_event(defines.events.on_research_finished, function(event)
     local research = event.research
 
     force_state.on_research_finished(research.force)
-
-    local tech_graph = storage.tech_graph
-    local node_key = gutils.key("technology", research.name)
-    local node = tech_graph.nodes[node_key]
-    local remove_edge_key = gutils.ekey({start = gutils.key("false", ""), stop = node_key})
-    if tech_graph.edges[remove_edge_key] ~= nil then
-        gutils.remove_edge(tech_graph, remove_edge_key)
-        local new_edge = gutils.add_edge(tech_graph, gutils.key("true", ""), node)
-        storage.tech_sort_info = top.sort(tech_graph, storage.tech_sort_info, {tech_graph.nodes[new_edge.start], tech_graph.nodes[new_edge.stop]})
-    end
+    force_state.on_technology_researched(research.force, research)
 end)
 
 script.on_event("return-to-starting-planet", function(event)
@@ -305,24 +263,10 @@ script.on_event(defines.events.on_post_entity_died, function(event)
     end
 end)
 
-script.on_nth_tick(10, function(event)
-    for _, surface in pairs(game.surfaces) do
-        -- Don't scan through all surfaces each time
-        -- This is a lazy way of doing it, sure, but I don't care
-        -- Also just sidestep the issue outside of space age by always doing nauvis
-        if surface.name == "nauvis" or math.random(1, 6) == 1 then
-            local prod_stats = game.forces.player.get_item_production_statistics(surface)
-            for science_name, _ in pairs(storage.science_pack_name) do
-                local amount_produced = prod_stats.get_input_count(science_name)
-                if amount_produced > 0 and not storage.science_pack_crafted[science_name] then
-                    storage.science_pack_crafted[science_name] = true
-                    local new_edge = gutils.add_edge(storage.science_pack_graph, gutils.key("true", ""), gutils.key("item", science_name))
-                    storage.science_pack_sort_info = top.sort(storage.science_pack_graph, storage.science_pack_sort_info, {storage.science_pack_graph.nodes[new_edge.start], storage.science_pack_graph.nodes[new_edge.stop]})
-                end
-            end
-        end
-    end
-end)
+-- The on_nth_tick(10) sweep that used to live here scanned every surface for
+-- science pack production, for one force, whether or not anyone was looking.
+-- scripts/force-state.lua does the same work when the panel is opened, for the
+-- viewing player's force. See force_state.refresh_science_packs.
 
 script.on_nth_tick(1, function(event)
     if storage.combat_robot_entity_to_assign ~= nil then
