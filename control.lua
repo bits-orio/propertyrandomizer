@@ -65,7 +65,7 @@ local function load_dep_graph()
 end
 
 script.on_init(function(event)
-    storage.printed_change_surface_message = false
+    storage.printed_change_surface_message = {}
     storage.player_ind_to_last_return_attempt_ticks = {}
 
     -- Give ability to mine fluid immediately to make things easier
@@ -139,11 +139,21 @@ end)
 script.on_configuration_changed(function(event)
     game.print("[img=item.propertyrandomizer-gear] [color=red]exfret's Randomizer:[/color] Mod configuration was changed; keep in mind that updates may break pre-existing runs.\nYou can sync the exact versions of mods by Ctrl + Left Click on the \"Sync mods\" button on the top right when selecting a save to load.\nIf you need any help, message exfret on discord or on the mod's website - mods.factorio.com/mod/propertyrandomizer")
 
+    -- Was a single boolean before it became per player; a save where it had
+    -- already fired holds `true`, which is not indexable.
+    if type(storage.printed_change_surface_message) ~= "table" then
+        storage.printed_change_surface_message = {}
+    end
+
     load_dep_graph()
 end)
 
 script.on_event(defines.events.on_player_created, function(event)
-    ensure_randomizer_button(game.players[event.player_index])
+    local player = game.players[event.player_index]
+    ensure_randomizer_button(player)
+    -- Told to each player as they arrive rather than broadcast once on tick 10,
+    -- so someone joining an existing server hears it too.
+    player.print("[img=item.propertyrandomizer-gear] [color=red]exfret's Randomizer:[/color] Make sure to open the randomizer panel (use the button in the top left, or press CTRL + P) for important information!")
 end)
 
 script.on_event(defines.events.on_research_finished, function(event)
@@ -200,10 +210,13 @@ script.on_event("return-to-starting-planet", function(event)
     end
 end)
 
+-- Tracked per player rather than once per save: this explains the anti-softlock
+-- key to someone who has just left their starting planet for the first time, and
+-- only the first player to do so was ever told.
 script.on_event(defines.events.on_cargo_pod_finished_descending, function(event)
-    if event.player_index ~= nil and not storage.printed_change_surface_message then
-        storage.printed_change_surface_message = true
-        game.print("[img=item.propertyrandomizer-gear] [color=red]exfret's Randomizer:[/color] To prevent softlocks, you can use the respawn key sequence (by default, CTRL + SHIFT + R) to return home at any time. You must have an empty inventory.")
+    if event.player_index ~= nil and not storage.printed_change_surface_message[event.player_index] then
+        storage.printed_change_surface_message[event.player_index] = true
+        game.players[event.player_index].print("[img=item.propertyrandomizer-gear] [color=red]exfret's Randomizer:[/color] To prevent softlocks, you can use the respawn key sequence (by default, CTRL + SHIFT + R) to return home at any time. You must have an empty inventory.")
     end
 end)
 
@@ -294,10 +307,5 @@ script.on_nth_tick(1, function(event)
             end
         end
         storage.combat_robot_entity_to_assign = nil
-    end
-
-    if event.tick == 10 then
-        -- Tell them about the randomizer panel
-        game.print("[img=item.propertyrandomizer-gear] [color=red]exfret's Randomizer:[/color] Make sure to open the randomizer panel (use the button in the top left, or press CTRL + P) for important information!")
     end
 end)
